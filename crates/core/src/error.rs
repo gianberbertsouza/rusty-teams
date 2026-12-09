@@ -23,6 +23,9 @@ pub enum Error {
     /// The post is out; only its banner card could not be set.
     #[error("posted without the banner")]
     PostedWithoutBanner,
+    /// A 1:1 chat that has no thread on the chat service yet: Teams creates it with the first message.
+    #[error("the chat service does not have this chat yet")]
+    ChatNotCreated,
 }
 
 impl From<chatsvc::Error> for Error {
@@ -31,6 +34,7 @@ impl From<chatsvc::Error> for Error {
             chatsvc::Error::Session(inner) => Error::Graph(graph::Error::Session(inner)),
             chatsvc::Error::GifsDisabled => Error::GifsDisabled,
             chatsvc::Error::AccessDenied => Error::Graph(graph::Error::NotAMember),
+            chatsvc::Error::ThreadNotCreated => Error::ChatNotCreated,
             other => Error::Folders(other.to_string()),
         }
     }
@@ -44,5 +48,11 @@ mod tests {
     fn access_denied_is_not_a_member() {
         let error = Error::from(chatsvc::Error::AccessDenied);
         assert!(matches!(error, Error::Graph(graph::Error::NotAMember)));
+    }
+
+    #[test]
+    fn a_thread_not_created_yet_is_its_own_error() {
+        let error = Error::from(chatsvc::Error::ThreadNotCreated);
+        assert!(matches!(error, Error::ChatNotCreated));
     }
 }

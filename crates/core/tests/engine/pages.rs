@@ -228,3 +228,56 @@ async fn fetch_chat_message_does_not_store_the_message() {
     assert_eq!(record.message_id, "m0007");
     assert_eq!(engine.store().message_count(CHAT).unwrap(), 0);
 }
+#[tokio::test]
+async fn a_one_on_one_without_a_first_message_opens_empty() {
+    let fake = Arc::new(Fake::default());
+    *fake.chat_not_created.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+
+    assert!(engine.fetch_newer(CHAT).await.unwrap().is_empty());
+    *fake.chat_calls.lock().unwrap() = 0;
+    assert!(engine.load_older(CHAT).await.unwrap().is_empty());
+    assert_eq!(*fake.chat_calls.lock().unwrap(), 0);
+    assert!(!engine.store().sync_state(CHAT).unwrap().unwrap().has_more);
+    assert_eq!(engine.store().message_count(CHAT).unwrap(), 0);
+}
+#[tokio::test]
+async fn the_first_message_of_a_new_one_on_one_arrives_on_the_next_refresh() {
+    let fake = Arc::new(Fake::default());
+    *fake.chat_not_created.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    *fake.chat_not_created.lock().unwrap() = false;
+    fake.set_chat_messages(numbered(1));
+    let delta = engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(delta.added.len(), 1);
+    assert_eq!(engine.store().message_count(CHAT).unwrap(), 1);
+}
+#[tokio::test]
+async fn a_chat_with_history_keeps_the_error() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let before = engine.store().sync_state(CHAT).unwrap();
+
+    *fake.chat_not_created.lock().unwrap() = true;
+    assert!(matches!(
+        engine.fetch_newer(CHAT).await,
+        Err(teams_core::Error::ChatNotCreated)
+    ));
+    assert_eq!(engine.store().sync_state(CHAT).unwrap(), before);
+    assert_eq!(engine.store().message_count(CHAT).unwrap(), 3);
+}
+#[tokio::test]
+async fn sending_the_first_message_before_the_thread_exists_shows_no_error() {
+    let fake = Arc::new(Fake::default());
+    *fake.chat_not_created.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    engine.send_message(CHAT, "first", None).await.unwrap();
+    assert!(engine.fetch_newer(CHAT).await.is_ok());
+    assert_eq!(engine.store().message_count(CHAT).unwrap(), 1);
+}

@@ -416,6 +416,25 @@ pub(crate) fn acl_check_failed(body: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// HTTP 404, `errorCode` 404, sub-code `LocationLookupFailed`: the chat service knows no thread by this id.
+pub(crate) fn location_lookup_failed(answer: &ApiResponse) -> bool {
+    if answer.status != 404 || answer.body.get("errorCode").and_then(Value::as_i64) != Some(404) {
+        return false;
+    }
+    let Some(message) = answer.body.get("message").and_then(Value::as_str) else {
+        return false;
+    };
+    serde_json::from_str::<Value>(message)
+        .ok()
+        .and_then(|inner| {
+            inner
+                .get("subCode")
+                .and_then(Value::as_str)
+                .map(|code| code == "LocationLookupFailed")
+        })
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod acl_check_tests {
     use serde_json::json;

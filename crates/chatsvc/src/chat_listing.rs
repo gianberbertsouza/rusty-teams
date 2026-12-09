@@ -2,11 +2,14 @@ use serde_json::Value;
 use session::{Request, Scope, Session};
 
 use crate::error::{Error, Result};
-use crate::messages::{MessageTransport, SessionMessageTransport, encode, ensure_success};
+use crate::messages::{
+    MessageTransport, SessionMessageTransport, encode, ensure_success, location_lookup_failed,
+};
 use crate::pins::{CSA_RESOURCE, CSA_SCOPE, CsaTransport, DEFAULT_REGION, SessionTransport};
 
 const VIEW: &str = "view=msnp24Equivalent";
 const NEWEST_ANCHOR_SLACK_MS: i64 = 60_000;
+const ONE_ON_ONE_SUFFIX: &str = "@unq.gbl.spaces";
 
 /// One page of the conversation list as the chat service sends it; `next_url` lists older conversations.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,7 +125,12 @@ impl<T: MessageTransport> ChatListing<T> {
         let url = format!(
             "{base}/epochTimeStamp/{anchor_ms}?pageSize={page_size}&direction=BACKWARD&includeMetadata=true&locationType=Primary"
         );
-        let body = self.get(&url).await?;
+        let answer = self.transport.send(Request::get(&url)).await?;
+        if conversation_id.ends_with(ONE_ON_ONE_SUFFIX) && location_lookup_failed(&answer) {
+            return Err(Error::ThreadNotCreated);
+        }
+        ensure_success(&answer)?;
+        let body = answer.body;
         let messages: Vec<Value> = body
             .get("messages")
             .and_then(Value::as_array)
@@ -228,5 +236,66 @@ mod tests {
         assert_eq!(page.messages, vec![json!({"id": "900"})]);
         assert!(page.has_older);
         assert!(transport.requests.lock().unwrap()[0].contains("/messages/epochTimeStamp/999?"));
+    }
+
+    struct Failing {
+        status: u16,
+        body: Value,
+    }
+
+    impl MessageTransport for &Failing {
+        async fn send(&self, _request: Request) -> Result<ApiResponse> {
+            Ok(ApiResponse {
+                status: self.status,
+                body: self.body.clone(),
+                retry_after: None,
+            })
+        }
+    }
+
+    fn no_thread() -> Failing {
+        Failing {
+            status: 404,
+            body: json!({
+                "errorCode": 404,
+                "message": "{\"subCode\":\"LocationLookupFailed\",\"details\":\"Location lookup failed for thread 19:a_b@unq.gbl.spaces\"}"
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_one_on_one_without_a_first_message_says_so() {
+        let transport = no_thread();
+        let listing = ChatListing::with_transport(&transport, "emea");
+        for before in [None, Some(1000)] {
+            let answer = listing.messages("19:a_b@unq.gbl.spaces", before, 20).await;
+            assert!(matches!(answer, Err(Error::ThreadNotCreated)));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_group_thread_stays_a_plain_error() {
+        let transport = no_thread();
+        let listing = ChatListing::with_transport(&transport, "emea");
+        let answer = listing.messages("19:a@thread.v2", None, 20).await;
+        assert!(matches!(answer, Err(Error::Session(_))));
+    }
+
+    #[tokio::test]
+    async fn other_failures_of_a_one_on_one_keep_their_meaning() {
+        let other_not_found = Failing {
+            status: 404,
+            body: json!({"errorCode": 404, "message": "{\"subCode\":\"Other\"}"}),
+        };
+        let denied = Failing {
+            status: 403,
+            body: json!({"errorCode": 209, "message": "{\"subCode\":\"AclCheckFailed\"}"}),
+        };
+        let listing = ChatListing::with_transport(&other_not_found, "emea");
+        let answer = listing.messages("19:a_b@unq.gbl.spaces", None, 20).await;
+        assert!(matches!(answer, Err(Error::Session(_))));
+        let listing = ChatListing::with_transport(&denied, "emea");
+        let answer = listing.messages("19:a_b@unq.gbl.spaces", None, 20).await;
+        assert!(matches!(answer, Err(Error::AccessDenied)));
     }
 }

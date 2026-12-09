@@ -80,6 +80,8 @@ pub(crate) struct Fake {
     pub(crate) single_chat_calls: Mutex<usize>,
     pub(crate) chat_messages: Mutex<Vec<Message>>,
     pub(crate) lagging_message: Mutex<Option<(usize, Message)>>,
+    /// Answers like a 1:1 chat whose thread the chat service does not have yet.
+    pub(crate) chat_not_created: Mutex<bool>,
     pub(crate) channel_pages: Mutex<Vec<Vec<Message>>>,
     pub(crate) teams: Mutex<Vec<Team>>,
     pub(crate) failing_team: Mutex<Option<String>>,
@@ -310,6 +312,9 @@ impl Remote for Handle {
             *calls += 1;
             *calls
         };
+        if *self.chat_not_created.lock().unwrap() {
+            return Err(Error::ChatNotCreated);
+        }
         let mut lagging = self.lagging_message.lock().unwrap();
         if lagging
             .as_ref()

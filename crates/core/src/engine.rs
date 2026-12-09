@@ -431,10 +431,18 @@ impl<R: Remote> SyncEngine<R> {
         let mut reached_known = false;
         let mut has_next = false;
         for _ in 0..self.config.max_catch_up_pages.max(1) {
-            let page = self
+            let page = match self
                 .remote
                 .chat_messages(conversation_id, before, self.config.page_size)
-                .await?;
+                .await
+            {
+                // A 1:1 chat that never had a message is empty, not broken. A chat that synced
+                // before keeps the error, so a wrong answer cannot make it look up to date.
+                Err(Error::ChatNotCreated) if previous.newest_seen.is_none() => {
+                    break;
+                }
+                answer => answer?,
+            };
             let page_oldest = oldest_created(&page);
             has_next = page.next_link.is_some();
             collected.extend(

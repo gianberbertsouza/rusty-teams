@@ -19,6 +19,10 @@ pub enum Error {
     /// HTTP 403, error code 209, sub-code `AclCheckFailed`: this account is not on the thread roster.
     #[error("no access to this chat")]
     AccessDenied,
+    /// HTTP 404, sub-code `LocationLookupFailed` on a 1:1 thread: Teams creates a 1:1 chat with its
+    /// first message, so before that the chat service has no thread by this id.
+    #[error("the chat service does not have this chat yet")]
+    ThreadNotCreated,
     #[error("invalid event payload: {0}")]
     Decode(String),
 }
